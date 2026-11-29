@@ -313,7 +313,7 @@
         .wkpage.w2 th, .wkpage.w2 td { border:1.5px solid #666; background:#fff; padding:1px 3px; }
         .wkpage.w2 th b { font-weight:700; }
         .wkpage.w2 td.sn { width:4.5%; } .wkpage.w2 td.nm { width:34%; text-align:left; font-weight:700; font-size:9px; overflow-wrap:anywhere; }
-        .wkpage.w2 td { color:#777; } .wkpage.w2 td.p { color:#15803d; font-weight:800; } .wkpage.w2 td.f { color:#fff; font-weight:900; background:#000; -webkit-print-color-adjust:exact; print-color-adjust:exact; } .wkpage.w2 td.sn, .wkpage.w2 td.nm { color:#000; }
+        .wkpage.w2 td { color:#777; } .wkpage.w2 td.p { color:#15803d; font-weight:800; } .wkpage.w2 td.f { color:#fff; font-weight:900; background:#000; -webkit-print-color-adjust:exact; print-color-adjust:exact; } .wkpage.w2 td.sn, .wkpage.w2 td.nm { color:#000; } .wkpage.w2 td.h { color:#000; font-weight:700; }
         .w2 .leg2 { font-size:7.5px; margin-top:3px; }
         .w2 .days2 { display:grid; gap:6px; margin-top:8px; }
         .w2 .dbox { border:1.5px solid #888; padding:3px 5px; font-size:8.5px; line-height:1.2; }
@@ -1702,6 +1702,14 @@ const Report = (() => {
       if (!u.last || l.date > u.last.date || (l.date === u.last.date && (l.createdAt || 0) > (u.last.createdAt || 0))) u.last = l;
       for (const i of f) { const it = items[i] = items[i] || { idx: i, count: 0, units: {} }; it.count++; it.units[l.forkliftNo] = (it.units[l.forkliftNo] || 0) + 1; }
     }
+    const hrs = {}; let hTotal = 0, hBad = 0; const badUnits = [];
+    for (const u of Object.keys(units)) {
+      const sh = HourCalc.shifts(u, logs); let h = 0, bad = 0; const days = new Set();
+      for (const [k, r] of Object.entries(sh)) { if (!k.startsWith(prefix)) continue; if (r.h) { h += r.h; days.add(k.slice(0, 10)); } if (r.st === 'bad') bad++; }
+      hrs[u] = { h: Math.round(h * 10) / 10, days: days.size, bad }; hTotal += h; hBad += bad; if (bad) badUnits.push(u);
+    }
+    Object.values(owners).forEach(o => { o.hours = Math.round([...o.units].reduce((a, u) => a + (hrs[u] ? hrs[u].h : 0), 0) * 10) / 10; });
+    Object.values(units).forEach(u => { u.hours = hrs[u.unit].h; u.hDays = hrs[u.unit].days; });
     const unitList = Object.values(units).sort((a, b) => b.fail - a.fail || b.n - a.n || a.unit.localeCompare(b.unit));
     const itemList = Object.values(items).sort((a, b) => b.count - a.count || a.idx - b.idx);
     const repeats = [];
@@ -1709,7 +1717,8 @@ const Report = (() => {
     repeats.sort((a, b) => b.count - a.count);
     return { year, month, total: rows.length, withFail, critical, open, cleared, passRate: rate(rows.length, withFail),
              owners: Object.values(owners).sort((a, b) => b.n - a.n), units: unitList, items: itemList, repeats,
-             notInspected: fleetNames().filter(u => !units[u]), rate };
+             notInspected: fleetNames().filter(u => !units[u]), rate,
+             hoursTotal: Math.round(hTotal * 10) / 10, hoursBad: hBad, badUnits, hoursUnits: Object.values(hrs).filter(x => x.h > 0).length };
   }
   return { build, failedIdx };
 })();
@@ -2147,7 +2156,7 @@ function renderPills() {
   $('modelPillGroup').innerHTML = appSettings.models.map(m => pill(m, selectedModel === m, 'selectModel')).join('');
 }
 /* ---- the Inspect form follows the clock: today's date and the shift that is running now (until the person picks something by hand) ---- */
-const APP_VERSION = 'v10.5';
+const APP_VERSION = 'v10.7';
 let dsTouched = false, hiddenAt = 0;
 function autoDateShift() {
   if (editingId || dsTouched) return;
@@ -2459,7 +2468,7 @@ function renderReport() {
   const today = localDate();
   let h = `<h1 style="margin-bottom:2px">Lion Brewery (Biyagama)</h1>
     <div><strong>Forklift Pre-Check Monthly Report: ${esc(m)} ${esc(y)}</strong></div>
-    <div class="mute">Generated ${today}. An inspection counts as Pass when none of its 21 items is Fail.</div>`;
+    <div class="mute">Generated ${today}. An inspection counts as Pass when none of its 21 items is Fail. Hours run = this hour-meter reading minus the previous one, counted on the day the check was saved.</div>`;
   if (!R.total) return $('reportBody').innerHTML = h + '<p class="mute" style="margin-top:16px">No inspections recorded for this month.</p>';
   h += `<div class="kpis">
     <div class="kpi"><b>${R.total}</b><span>Inspections</span></div>
@@ -2467,11 +2476,15 @@ function renderReport() {
     <div class="kpi"><b>${R.units.length} / ${fleetNames().length}</b><span>Forklifts inspected</span></div>
     <div class="kpi"><b class="${R.critical ? 'bad' : 'good'}">${R.critical}</b><span>Critical Fails</span></div>
     <div class="kpi"><b class="${R.open ? 'amber' : 'good'}">${R.open}</b><span>Defects still open</span></div>
-    <div class="kpi"><b>${R.cleared}</b><span>Defects cleared</span></div></div>`;
-  h += `<h2>By owner</h2><div class="wrap"><table><tr><th>Owner</th><th class="n">Forklifts</th><th class="n">Inspections</th><th class="n">With Fail</th><th>Pass rate</th></tr>` +
-    R.owners.map(o => { const r = R.rate(o.n, o.fail); return `<tr><td>${esc(o.owner)}</td><td class="n">${o.units.size}</td><td class="n">${o.n}</td><td class="n">${o.fail}</td><td class="${pctCls(r)}">${pct(r)}${bar(r)}</td></tr>`; }).join('') + '</table></div>';
-  h += `<h2>By forklift</h2><div class="wrap"><table><tr><th>Unit</th><th>Owner</th><th class="n">Checks</th><th class="n">With Fail</th><th>Pass rate</th><th class="n">Last hour meter</th></tr>` +
-    R.units.map(u => { const r = R.rate(u.n, u.fail); return `<tr><td><strong>${esc(u.unit)}</strong></td><td>${esc(u.owner)}</td><td class="n">${u.n}</td><td class="n">${u.fail}</td><td class="${pctCls(r)}">${pct(r)}${bar(r)}</td><td class="n">${u.last && u.last.hourMeter ? esc(u.last.hourMeter) : '-'}</td></tr>`; }).join('') + '</table></div>';
+    <div class="kpi"><b>${R.cleared}</b><span>Defects cleared</span></div>
+    <div class="kpi"><b>${R.hoursTotal ? HourCalc.num(R.hoursTotal) : '\u2014'}</b><span>Hours run (hour meter)</span></div>
+    <div class="kpi"><b>${R.hoursUnits ? HourCalc.num(Math.round(R.hoursTotal / R.hoursUnits * 10) / 10) : '\u2014'}</b><span>Average hours per forklift</span></div>
+    <div class="kpi"><b class="${R.hoursBad ? 'amber' : 'good'}">${R.hoursBad}</b><span>Meter readings to check</span></div></div>`;
+  h += `<h2>By owner</h2><div class="wrap"><table><tr><th>Owner</th><th class="n">Forklifts</th><th class="n">Inspections</th><th class="n">With Fail</th><th>Pass rate</th><th class="n">Hours run</th></tr>` +
+    R.owners.map(o => { const r = R.rate(o.n, o.fail); return `<tr><td>${esc(o.owner)}</td><td class="n">${o.units.size}</td><td class="n">${o.n}</td><td class="n">${o.fail}</td><td class="${pctCls(r)}">${pct(r)}${bar(r)}</td><td class="n">${o.hours ? HourCalc.num(o.hours) : '\u2014'}</td></tr>`; }).join('') + '</table></div>';
+  h += `<h2>By forklift</h2><div class="wrap"><table><tr><th>Unit</th><th>Owner</th><th class="n">Checks</th><th class="n">With Fail</th><th>Pass rate</th><th class="n">Hours run</th><th class="n">Avg h / day</th><th class="n">Last hour meter</th></tr>` +
+    R.units.map(u => { const r = R.rate(u.n, u.fail); return `<tr><td><strong>${esc(u.unit)}</strong></td><td>${esc(u.owner)}</td><td class="n">${u.n}</td><td class="n">${u.fail}</td><td class="${pctCls(r)}">${pct(r)}${bar(r)}</td><td class="n">${u.hours ? HourCalc.num(u.hours) : '\u2014'}</td><td class="n">${u.hours && u.hDays ? HourCalc.num(Math.round(u.hours / u.hDays * 10) / 10) : '\u2014'}</td><td class="n">${u.last && u.last.hourMeter ? esc(u.last.hourMeter) : '-'}</td></tr>`; }).join('') + '</table></div>';
+  if (R.hoursBad) h += `<div class="mute" style="margin-top:6px">${R.hoursBad} hour-meter reading(s) were left out of the hours because they were lower than the reading before them. Please check the readings of: ${R.badUnits.map(esc).join(', ')}.</div>`;
   h += `<h2>Items that failed most</h2>` + (R.items.length ? `<div class="wrap"><table><tr><th>Item</th><th class="n">Times failed</th><th>Forklifts</th></tr>` +
     R.items.slice(0, 8).map(it => `<tr><td>${esc(CHECKLIST_ITEMS[it.idx])}${CRITICAL_ITEMS.includes(it.idx) ? ' <span class="bad">(critical)</span>' : ''}</td><td class="n">${it.count}</td><td>${Object.keys(it.units).map(esc).join(', ')}</td></tr>`).join('') + '</table></div>' : '<div class="mute">No item failed this month.</div>');
   h += `<h2>Repeat problems</h2>` + (R.repeats.length ? `<div class="wrap"><table><tr><th>Forklift</th><th>Item</th><th class="n">Times</th></tr>` +
@@ -2582,6 +2595,36 @@ function dowOf(date) { return DOW[(dParse(date).getDay() + 6) % 7]; }
 function fmtTime(ms) { if (!ms) return '-'; const d = new Date(ms); let h = d.getHours(); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return String(h).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ' ' + ap; }
 function logHasFail(l) { return !!l.results && Object.values(l.results).includes('Fail'); }
 function weekData(unit, mon) { return weekDates(mon).map(date => ({ date, logs: inspectionLogs.filter(l => l.forkliftNo === unit && l.date === date).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)) })); }
+/* ---- hours run: this hour-meter reading minus the previous reading of the same forklift. No shift or time rule: whenever a check is saved, the hours since the last check are counted on that check. ---- */
+const HourCalc = (() => {
+  const rank = l => dParse(l.date).getTime() / 864e5 * 2 + (Safety.shiftKeyOf(l.shift) === 'N' ? 1 : 0);
+  function series(unit, logs) {                              // every reading of this forklift, oldest first
+    return (logs || inspectionLogs).filter(l => l.forkliftNo === unit && Number(l.hourMeter) > 0 && l.date)
+      .sort((a, b) => rank(a) - rank(b) || (a.createdAt || 0) - (b.createdAt || 0));
+  }
+  function shifts(unit, logs) {                              // { '2026-11-23D': { h, st: 'ok' | 'bad' } }  (no entry = nothing to count yet)
+    const s = series(unit, logs), out = {};
+    s.forEach((l, i) => {
+      if (!i) return;                                          // the very first reading has nothing before it
+      const diff = Number(l.hourMeter) - Number(s[i - 1].hourMeter), k = l.date + Safety.shiftKeyOf(l.shift), o = out[k] || (out[k] = { h: 0, st: 'ok' });
+      if (diff < 0) o.st = 'bad'; else o.h = Math.round((o.h + diff) * 10) / 10;   // a reading lower than the one before is left out and marked ?
+    });
+    Object.values(out).forEach(o => { if (o.st === 'bad' && !o.h) o.h = null; });
+    return out;
+  }
+  function day(sh, date) {
+    const D = sh[date + 'D'] || null, N = sh[date + 'N'] || null, ok = [D, N].filter(x => x && x.h !== null && x.h !== undefined);
+    return { D, N, total: ok.length ? Math.round(ok.reduce((a, x) => a + x.h, 0) * 10) / 10 : null, bad: [D, N].some(x => x && x.st === 'bad') };
+  }
+  const num = h => Number.isInteger(h) ? String(h) : h.toFixed(1);
+  const cell = r => !r ? '\u2014' : r.h === null ? '?' : num(r.h) + (r.st === 'bad' ? ' ?' : '');
+  const tot = d => d.total === null ? (d.bad ? '?' : '\u2014') : num(d.total) + (d.bad ? ' ?' : '');
+  function week(unit, dates) {
+    const sh = shifts(unit), days = dates.map(d => day(sh, d)), t = days.reduce((a, x) => a + (x.total || 0), 0);
+    return { days, total: Math.round(t * 10) / 10, any: days.some(x => x.total !== null), bad: days.some(x => x.bad) };
+  }
+  return { shifts, day, week, cell, tot, num };
+})();
 function mark(v) { return v === 'Fail' ? 'F' : v === 'Pass' ? 'P' : v === 'N/A' ? 'N/A' : '-'; }
 function cellMark(logs, i) { if (!logs.length) return { t: '-', c: 'o' }; const v = logs.map(l => mark(l.results && l.results[i])); const t = v.every(x => x === v[0]) ? v[0] : v.join('/'); return { t, c: t.includes('F') ? 'f' : t === 'P' ? 'p' : 'o' }; }
 function shiftShort(l) { return (l.shift || '').startsWith('Night') ? 'Night' : 'Day'; }
@@ -2643,8 +2686,9 @@ function weekGridHtml(data) {
   const hasAny = data.some(d => d.logs.length);
   let h = `<div class="text-base font-black mb-2">${esc(wk.unit)} <span style="color:var(--text-muted);font-weight:600">· Mon to ${DOW[WEEK_DAYS - 1]}</span></div><div style="overflow-x:auto"><table><tr><th class="l">Check</th>` +
     data.map(d => `<th><a href="#" onclick="wkPickDay('${d.date}');return false" style="text-decoration:underline">${dowOf(d.date)}<br><small>${d.date.slice(5)}</small></a></th>`).join('') + '</tr>' +
-    CHECKLIST_ITEMS.map((it, i) => `<tr><td class="l">${esc(it)}</td>` + data.map(d => { const c = cellMark(d.logs, i); return `<td class="${c.c}">${c.t}</td>`; }).join('') + '</tr>').join('') + '</table></div>';
-  h += `<div class="text-xs mt-2" style="color:var(--text-muted)">P = Pass · F = Fail · - = not checked. Tap a day name to open that day's report.</div>`;
+    CHECKLIST_ITEMS.map((it, i) => `<tr><td class="l">${esc(it)}</td>` + data.map(d => { const c = cellMark(d.logs, i); return `<td class="${c.c}">${c.t}</td>`; }).join('') + '</tr>').join('') +
+    (() => { const w = HourCalc.week(wk.unit, data.map(d => d.date)); return '<tr><td class="l"><b>Hours run</b></td>' + w.days.map(d => '<td><b>' + HourCalc.tot(d) + '</b></td>').join('') + '</tr>'; })() + '</table></div>';
+  h += `<div class="text-xs mt-2" style="color:var(--text-muted)">P = Pass · F = Fail · - = not checked. Tap a day name to open that day's report.<br>Hours run = this hour-meter reading minus the previous one. ? = reading is lower than the one before, please check.${HourCalc.week(wk.unit, data.map(d => d.date)).any ? ' <b>Week total: ' + HourCalc.num(HourCalc.week(wk.unit, data.map(d => d.date)).total) + ' h</b>' : ''}</div>`;
   if (!hasAny) h += `<p class="text-sm mt-3" style="color:var(--text-muted)">No inspections recorded for this forklift this week.</p>`;
   return h;
 }
@@ -2674,6 +2718,9 @@ function sheetHtmlRaw(unit, mon) {
   const th = data.map(d => `<th colspan="2"><b>${dowOf(d.date)}</b><br>${d.date.slice(5)}</th>`).join(''), th2 = data.map(() => '<th class="sub">D</th><th class="sub">N</th>').join('');
   const rows = CHECKLIST_ITEMS.map((it, i) => `<tr><td class="sn">${esc(it.slice(0, 2))}</td><td class="nm">${esc(it.slice(4))}</td>` +
     data.map(d => ['D', 'N'].map(k => { const c = shiftMark(d.logs, k, i); return `<td class="${c.c}">${c.t}</td>`; }).join('')).join('') + '</tr>').join('');
+  const wh = HourCalc.week(unit, dates);
+  const hrows = `<tr><td class="nm" colspan="2">HOURS RUN (from hour meter)</td>` + wh.days.map(d => `<td class="h">${HourCalc.cell(d.D)}</td><td class="h">${HourCalc.cell(d.N)}</td>`).join('') + '</tr>' +
+    `<tr><td class="nm" colspan="2">DAY TOTAL HOURS${wh.any ? ' \u00B7 WEEK: ' + HourCalc.num(wh.total) + ' h' : ''}</td>` + wh.days.map(d => `<td class="h" colspan="2">${HourCalc.tot(d)}</td>`).join('') + '</tr>';
   const entry = l => `<div class="ent"><div><b>Operator:</b> ${esc(l ? (l.operator || D) : D)}</div><div><b>Supervisor:</b> ${esc(l ? (l.supervisor || D) : D)}</div><div><b>Shift:</b> ${esc(l ? (l.shift || D) : D)}</div><div><b>Time:</b> ${l ? fmtTime(l.createdAt) : D}</div><div><b>Hour Meter:</b> ${esc(l ? (l.hourMeter || D) : D)}</div></div>`;
   const small = l => `<div class="ent"><div><b>${Safety.shiftKeyOf(l.shift) === 'N' ? 'Night shift' : 'Day shift'}</b> · ${fmtTime(l.createdAt)}</div><div><b>Operator:</b> ${esc(l.operator || D)}</div><div><b>Supervisor:</b> ${esc(l.supervisor || D)}</div><div><b>Hour Meter:</b> ${esc(l.hourMeter || D)}</div></div>`;
   const boxes = data.map(d => { const ls = d.logs.slice().sort((a, b) => (Safety.shiftKeyOf(a.shift) === 'N') - (Safety.shiftKeyOf(b.shift) === 'N')); return `<div class="dbox"><div class="dh">${dowOf(d.date)} · ${d.date}</div>${ls.length > 1 ? ls.map(small).join('') : ls.length ? entry(ls[0]) : entry(null)}</div>`; }).join('');
@@ -2681,8 +2728,8 @@ function sheetHtmlRaw(unit, mon) {
   const last = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'][WEEK_DAYS - 1];
   return `<div class="wkpage w2"><div class="ttl">FORKLIFT PRE-CHECK LIST</div><div class="sub1">LION BREWERY (BIYAGAMA)</div><div class="sub2">WEEKLY INSPECTION RECORD · MONDAY TO ${last}</div>
     <div class="meta2"><div><b>FORKLIFT NO:</b> ${esc(unitLabel(unit))}</div><div><b>FORKLIFT OWNER:</b> ${esc(ownerOf(unit, data))}</div><div><b>WEEK START:</b> ${fmtLong(dates[0])}</div><div><b>WEEK END:</b> ${fmtLong(dates[dates.length - 1])}</div></div>
-    <table><colgroup><col style="width:4%"><col style="width:27%">${data.map(() => '<col><col>').join('')}</colgroup><tr><th rowspan="2">SN</th><th rowspan="2">CHECKS (21 POINTS)</th>${th}</tr><tr>${th2}</tr>${rows}</table>
-    <div class="leg2">* Manual entry &nbsp;&nbsp; <b>D</b> = Day Shift &nbsp; <b>N</b> = Night Shift &nbsp; <b>P</b> = Pass &nbsp; <b>F</b> = Fail &nbsp; <b>N/A</b> = Not Applicable</div>
+    <table><colgroup><col style="width:4%"><col style="width:27%">${data.map(() => '<col><col>').join('')}</colgroup><tr><th rowspan="2">SN</th><th rowspan="2">CHECKS (21 POINTS)</th>${th}</tr><tr>${th2}</tr>${rows}${hrows}</table>
+    <div class="leg2">* Manual entry &nbsp;&nbsp; <b>D</b> = Day Shift &nbsp; <b>N</b> = Night Shift &nbsp; <b>P</b> = Pass &nbsp; <b>F</b> = Fail &nbsp; <b>N/A</b> = Not Applicable &nbsp;&nbsp; <b>Hours run</b> = this hour-meter reading minus the previous one &nbsp; ? = reading is lower than the one before, please check</div>
     <div class="days2" style="grid-template-columns:repeat(${WEEK_DAYS},1fr)">${boxes}</div>
     <div class="rem2"><div class="rh">REMARKS / DEFECT DETAILS</div><div class="rg" style="grid-template-columns:repeat(${WEEK_DAYS},1fr)">${rem}</div></div>
     <div class="hr2"></div>
@@ -2691,11 +2738,11 @@ function sheetHtmlRaw(unit, mon) {
 }
 function summaryHtml(mon, units) {
   const dates = weekDates(mon);
-  const rows = units.map(u => { const d = weekData(u, mon); const fails = d.reduce((n, x) => n + x.logs.filter(logHasFail).length, 0), done = d.filter(x => x.logs.length).length;
-    return `<tr><td class="l"><b>${esc(u)}</b></td>` + d.map(x => `<td class="${!x.logs.length ? '' : x.logs.some(logHasFail) ? 'f' : 'p'}">${!x.logs.length ? '—' : x.logs.some(logHasFail) ? 'FAIL' : 'OK'}</td>`).join('') + `<td>${done}/${WEEK_DAYS}</td><td class="${fails ? 'f' : ''}">${fails}</td></tr>`; }).join('');
+  const rows = units.map(u => { const d = weekData(u, mon), hw = HourCalc.week(u, weekDates(mon)); const fails = d.reduce((n, x) => n + x.logs.filter(logHasFail).length, 0), done = d.filter(x => x.logs.length).length;
+    return `<tr><td class="l"><b>${esc(u)}</b></td>` + d.map(x => `<td class="${!x.logs.length ? '' : x.logs.some(logHasFail) ? 'f' : 'p'}">${!x.logs.length ? '—' : x.logs.some(logHasFail) ? 'FAIL' : 'OK'}</td>`).join('') + `<td>${done}/${WEEK_DAYS}</td><td class="${fails ? 'f' : ''}">${fails}</td><td><b>${hw.any ? HourCalc.num(hw.total) + (hw.bad ? ' ?' : '') : '\u2014'}</b></td></tr>`; }).join('');
   return `<div class="wkpage"><div class="ttl">WEEKLY FORKLIFT INSPECTION SUMMARY</div><div class="sub"><b>LION BREWERY (BIYAGAMA)</b><br>${dates[0]} to ${dates[dates.length - 1]}</div>
-    <table><tr><th class="l">Forklift</th>${dates.map(d => `<th>${dowOf(d)}<br>${d.slice(5)}</th>`).join('')}<th>Days checked</th><th>Inspections with Fail</th></tr>${rows}</table>
-    <div class="legend">OK = all 21 points passed · FAIL = at least one point failed · — = not checked. Only forklifts with at least one inspection this week are listed; the next pages hold each forklift's full weekly sheet.</div>
+    <table><tr><th class="l">Forklift</th>${dates.map(d => `<th>${dowOf(d)}<br>${d.slice(5)}</th>`).join('')}<th>Days checked</th><th>Inspections with Fail</th><th>Hours run</th></tr>${rows}</table>
+    <div class="legend">OK = all 21 points passed · FAIL = at least one point failed · — = not checked · Hours run = this hour-meter reading minus the previous one (? = a reading needs checking). Only forklifts with at least one inspection this week are listed; the next pages hold each forklift's full weekly sheet.</div>
     <div class="legend" style="text-align:right">Generated: ${localDate()} · Digital record · No signatures required</div></div>`;
 }
 /* ---- Share the weekly sheet as a PDF through the phone's share menu (WhatsApp, Gmail, Drive ...) ---- */
@@ -2820,9 +2867,18 @@ function drawSheetPdf(c, unit, mon) {
       pdfRect(c, x, ry, sub, rh, { stroke: GRID, fill: m.c === 'f' ? '#000000' : null }); pdfTextC(c, m.t, x + sub / 2, ry + 1.9, 7.1, m.c !== '', m.c === 'p' ? '#15803d' : m.c === 'f' ? '#ffffff' : '#777777');
     }));
   });
-  y = ty + h1 + h2 + 21 * rh + 2.25;
+  const wh = HourCalc.week(unit, dates), r1 = ty + h1 + h2 + 21 * rh, r2 = r1 + rh;
+  pdfRect(c, 0, r1, cSN + cNm, rh, { stroke: GRID }); pdfText(c, 'HOURS RUN (from hour meter)', 2.5, r1 + 2, 6.75, true);
+  pdfRect(c, 0, r2, cSN + cNm, rh, { stroke: GRID }); pdfText(c, 'DAY TOTAL HOURS' + (wh.any ? ' \u00B7 WEEK: ' + HourCalc.num(wh.total) + ' h' : ''), 2.5, r2 + 2, 6.75, true);
+  wh.days.forEach((d, k) => {
+    const x = cSN + cNm + k * 2 * sub;
+    [d.D, d.N].forEach((r, j) => { pdfRect(c, x + j * sub, r1, sub, rh, { stroke: GRID }); pdfTextC(c, HourCalc.cell(r), x + j * sub + sub / 2, r1 + 1.9, 7.1, true, '#000000'); });
+    pdfRect(c, x, r2, 2 * sub, rh, { stroke: GRID }); pdfTextC(c, HourCalc.tot(d), x + sub, r2 + 1.9, 7.1, true, '#000000');
+  });
+  y = ty + h1 + h2 + 23 * rh + 2.25;
   pdfText(c, '* Manual entry', 0, y, 5.6, false); let lx = pdfW(waBytes('* Manual entry'), 5.6, false) + 9;
   [['D', ' = Day Shift'], ['N', ' = Night Shift'], ['P', ' = Pass'], ['F', ' = Fail'], ['N/A', ' = Not Applicable']].forEach(p => { lx += pdfText(c, p[0], lx, y, 5.6, true); lx += pdfText(c, p[1], lx, y, 5.6, false) + 6; });
+  lx += 8; pdfText(c, 'Hours run = this hour-meter reading minus the previous one.   ? = reading is lower than the one before, please check', lx, y, 5.6, false);
   y += 6.75 + 6;
   // ---- day boxes
   const gap = 4.5, bw = (CW - 6 * gap) / 7, fs = 6.4, lh = fs * 1.2, pad = 2.25, ix = 3.75, iw = bw - 2 * ix;
