@@ -155,3 +155,8 @@ Lion Brewery (Biyagama). A phone-friendly web app (PWA) for the daily 21-point f
 ## v10-8: security
 - Firestore rules tightened (FIRESTORE_RULES.txt): delete and shared-settings changes need a supervisor Email/Password login. Operators can only add reports and correct them for 60 minutes.
 - Supervisor app: Settings > Cloud supervisor login. Replace SUPERVISOR_EMAIL_HERE in the rules with the real email first.
+
+## v10-9
+- Main app asks for supervisor sign-in on first open (email/password or Continue with Google). Session is kept after that.
+- Show/hide password eye. Settings > Test security checks the Firestore rules.
+- Rules: supervisor = eroshanekanayake@gmail.com via password or verified Google sign-in. For Google, add the site domain under Authentication > Settings > Authorized domains.

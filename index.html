@@ -1001,6 +1001,7 @@
                     </div>
                     <div class="flex gap-2 flex-wrap">
                         <button type="button" onclick="Cloud.login()" class="px-3 py-1.5 rounded-xl text-xs font-semibold border" style="background-color: var(--bg-main); border-color: var(--border-color); color: var(--text-main);">Sign in</button>
+                        <button type="button" onclick="Cloud.selfTest()" class="px-3 py-1.5 rounded-xl text-xs font-semibold border" style="background-color: var(--bg-main); border-color: var(--border-color); color: var(--text-main);">Test security</button>
                         <button type="button" onclick="Cloud.logout()" class="px-3 py-1.5 rounded-xl text-xs font-semibold border" style="background-color: var(--bg-main); border-color: var(--border-color); color: var(--text-main);">Sign out</button>
                     </div>
                 </div>
@@ -3030,13 +3031,40 @@ const Cloud = (() => {
     setState('ok');
   }
   function cloudUserLabel() { const el = $('cloudLoginState'); if (!el) return; const u = firebase.auth().currentUser; el.textContent = u && !u.isAnonymous ? 'Signed in: ' + u.email : 'Not signed in (cannot edit or delete shared records)'; }
-  async function login() {
-    if (OPERATOR_ONLY) return;
-    const pr = ask('Supervisor cloud login', [{ id: 'e', label: 'Email' }, { id: 'p', label: 'Password' }], { ok: 'Sign in', note: 'Needed to edit or delete shared reports and change shared settings.' });
-    const pw = $('m_p'); if (pw) { pw.type = 'password'; pw.autocomplete = 'current-password'; }
-    const v = await pr; if (!v || !v.e || !v.p) return;
-    try { if (!window.firebase || !firebase.apps.length) await start(); await firebase.auth().signInWithEmailAndPassword(v.e.trim(), v.p); showToast('Signed in', v.e.trim(), 'fa-circle-check'); setTimeout(() => location.reload(), 800); }
-    catch (e) { showToast('Sign-in failed', e.code || e.message, 'fa-triangle-exclamation'); }
+  function showGate(closable) {
+    if (OPERATOR_ONLY || document.getElementById('cloudGate')) return;
+    const g = document.createElement('div'); g.id = 'cloudGate';
+    g.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;background:var(--bg-main);overflow:auto';
+    const inp = 'width:100%;padding:12px 14px;border-radius:14px;border:1px solid var(--border-color);background:var(--bg-main);color:var(--text-main);font-size:16px;outline:none';
+    const btn = 'width:100%;padding:12px;border-radius:14px;font-weight:700;font-size:15px;border:1px solid var(--border-color);cursor:pointer';
+    g.innerHTML = '<div style="width:100%;max-width:380px;display:flex;flex-direction:column;gap:12px;color:var(--text-main)">'
+      + '<h2 style="font-size:22px;font-weight:800;text-align:center">Supervisor sign in</h2>'
+      + '<p style="font-size:13px;text-align:center;color:var(--text-muted)">Sign in to edit or delete shared reports and change shared settings.</p>'
+      + '<input id="cgE" type="email" autocomplete="username" placeholder="Email" style="' + inp + '">'
+      + '<div style="position:relative"><input id="cgP" type="password" autocomplete="current-password" placeholder="Password" style="' + inp + ';padding-right:46px"><button id="cgEye" type="button" aria-label="Show password" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);width:38px;height:38px;border:0;background:none;color:var(--text-muted);font-size:17px;cursor:pointer"><i class="fa-solid fa-eye"></i></button></div>'
+      + '<div id="cgErr" style="min-height:18px;font-size:13px;color:#ef4444;text-align:center"></div>'
+      + '<button id="cgGo" type="button" style="' + btn + ';background:var(--accent-color);color:#fff">Sign in</button>'
+      + '<button id="cgGoogle" type="button" style="' + btn + ';background:var(--bg-main);color:var(--text-main)"><i class="fa-brands fa-google"></i>&nbsp; Continue with Google</button>'
+      + '<button id="cgSkip" type="button" style="border:0;background:none;color:var(--text-muted);font-size:13px;padding:8px;cursor:pointer">' + (closable ? 'Close' : 'Not now (view and add only)') + '</button></div>';
+    document.body.appendChild(g);
+    const q = id => document.getElementById(id), err = m => { q('cgErr').textContent = m; };
+    q('cgEye').onclick = () => { const p = q('cgP'), s = p.type === 'password'; p.type = s ? 'text' : 'password'; q('cgEye').innerHTML = '<i class="fa-solid ' + (s ? 'fa-eye-slash' : 'fa-eye') + '"></i>'; };
+    q('cgSkip').onclick = () => g.remove();
+    const fail = e => { const c = (e && e.code) || ''; err(['auth/invalid-credential', 'auth/wrong-password', 'auth/user-not-found', 'auth/invalid-email'].includes(c) ? 'Wrong email or password' : c === 'auth/network-request-failed' ? 'No internet' : c === 'auth/unauthorized-domain' ? 'Add this website in Firebase > Authentication > Settings > Authorized domains' : (c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request') ? '' : (c || String(e))); };
+    q('cgGo').onclick = async () => { err(''); const em = q('cgE').value.trim(), pw = q('cgP').value; if (!em || !pw) { err('Enter email and password'); return; } try { await firebase.auth().signInWithEmailAndPassword(em, pw); location.reload(); } catch (e) { fail(e); } };
+    q('cgGoogle').onclick = async () => { err(''); const pv = new firebase.auth.GoogleAuthProvider(); try { await firebase.auth().signInWithPopup(pv); location.reload(); } catch (e) { if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') { try { await firebase.auth().signInWithRedirect(pv); } catch (e2) { fail(e2); } } else fail(e); } };
+  }
+  async function login() { if (OPERATOR_ONLY) return; if (!window.firebase || !firebase.apps.length) await start(); showGate(true); }
+  async function selfTest() {
+    if (!ready || !navigator.onLine) { showToast('Not ready', 'Wait until it says Synced (needs internet), then try again.', 'fa-triangle-exclamation'); return; }
+    const u = firebase.auth().currentUser, sup = !!(u && !u.isAnonymous);
+    const lim = p => Promise.race([p, new Promise(r => setTimeout(() => r('timeout'), 8000))]);
+    const run = async f => { try { const r = await lim(f()); return r === 'timeout' ? 'timeout' : 'allowed'; } catch (e) { return e.code === 'permission-denied' ? 'denied' : 'error ' + (e.code || ''); } };
+    const rd = await run(() => db.collection('logs').limit(1).get());
+    const dl = await run(() => db.collection('logs').doc('_probe').delete());
+    const dc = await run(() => db.collection('config').doc('_probe').delete());
+    const want = sup ? 'allowed' : 'denied', ok = rd === 'allowed' && dl === want && dc === want;
+    showToast('Security test: ' + (ok ? 'PASS' : 'FAIL'), (sup ? 'Supervisor' : 'Not signed in') + '. Read: ' + rd + '. Delete reports: ' + dl + '. Change settings: ' + dc + '. Expected ' + want + ' for the last two.', ok ? 'fa-shield-halved' : 'fa-triangle-exclamation');
   }
   async function logout() { try { await firebase.auth().signOut(); } catch (e) {} location.reload(); }
   async function start() {
@@ -3049,13 +3077,14 @@ const Cloud = (() => {
       const cur = await new Promise(r => { const un = firebase.auth().onAuthStateChanged(u => { un(); r(u); }); });
       if (!cur) await firebase.auth().signInAnonymously();
       cloudUserLabel();
+      { const cu = firebase.auth().currentUser; if (!OPERATOR_ONLY && cu && cu.isAnonymous) showGate(false); }
       db = firebase.firestore(); ready = true; let first = true;
       db.collection('config').doc('main').onSnapshot(doc => handleConfigSnap(doc, pushConfig), cfgWarn);
       db.collection('logs').onSnapshot(snap => { const f = first; first = false; onSnap(snap, f); }, err => setState('err', err.code || err.message));
     } catch (e) { started = false; ready = false; setState('err', e.code || e.message); }
   }
   function info() { const st = $('cloudStatus').dataset.state; showToast(st === 'ok' ? 'Synced' : st === 'busy' ? 'Syncing' : st === 'err' ? 'Sync problem' : 'Not synced', st === 'ok' ? 'Reports are shared with all phones that use this app.' : (reason || 'Working offline. Reports are kept on this phone and will sync later.'), st === 'ok' ? 'fa-cloud' : 'fa-triangle-exclamation'); if (st !== 'ok' && st !== 'busy') { started = false; start(); } }
-  return { start, push, remove, info, pushConfig, login, logout };
+  return { start, push, remove, info, pushConfig, login, logout, selfTest };
 })();
 
 /* ===== language: English / Sinhala (per phone, not shared) ===== */
