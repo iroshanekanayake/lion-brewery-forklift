@@ -992,6 +992,20 @@
                 </div>
             </div>
 
+            <!-- Cloud supervisor login -->
+            <div class="neu-card rounded-3xl overflow-hidden shadow-2xl p-6 space-y-4">
+                <div class="flex items-center justify-between gap-3 flex-wrap">
+                    <div class="min-w-0">
+                        <h3 class="text-base font-extrabold flex items-center gap-2" style="color: var(--text-main);"><i class="fa-solid fa-cloud" style="color: var(--accent-color);"></i><span>Cloud supervisor login</span></h3>
+                        <p id="cloudLoginState" class="text-xs mt-0.5" style="color: var(--text-muted);">Not signed in</p>
+                    </div>
+                    <div class="flex gap-2 flex-wrap">
+                        <button type="button" onclick="Cloud.login()" class="px-3 py-1.5 rounded-xl text-xs font-semibold border" style="background-color: var(--bg-main); border-color: var(--border-color); color: var(--text-main);">Sign in</button>
+                        <button type="button" onclick="Cloud.logout()" class="px-3 py-1.5 rounded-xl text-xs font-semibold border" style="background-color: var(--bg-main); border-color: var(--border-color); color: var(--text-main);">Sign out</button>
+                    </div>
+                </div>
+            </div>
+
             <!-- Forklift Fleet -->
             <div class="neu-card rounded-3xl overflow-hidden shadow-2xl p-6 space-y-4">
                 <div>
@@ -3015,6 +3029,16 @@ const Cloud = (() => {
     if (changed) { inspectionLogs.sort(byNewest); renderDashboard(); if (!$('viewWeek').classList.contains('hidden')) renderWeek(); }
     setState('ok');
   }
+  function cloudUserLabel() { const el = $('cloudLoginState'); if (!el) return; const u = firebase.auth().currentUser; el.textContent = u && !u.isAnonymous ? 'Signed in: ' + u.email : 'Not signed in (cannot edit or delete shared records)'; }
+  async function login() {
+    if (OPERATOR_ONLY) return;
+    const pr = ask('Supervisor cloud login', [{ id: 'e', label: 'Email' }, { id: 'p', label: 'Password' }], { ok: 'Sign in', note: 'Needed to edit or delete shared reports and change shared settings.' });
+    const pw = $('m_p'); if (pw) { pw.type = 'password'; pw.autocomplete = 'current-password'; }
+    const v = await pr; if (!v || !v.e || !v.p) return;
+    try { if (!window.firebase || !firebase.apps.length) await start(); await firebase.auth().signInWithEmailAndPassword(v.e.trim(), v.p); showToast('Signed in', v.e.trim(), 'fa-circle-check'); setTimeout(() => location.reload(), 800); }
+    catch (e) { showToast('Sign-in failed', e.code || e.message, 'fa-triangle-exclamation'); }
+  }
+  async function logout() { try { await firebase.auth().signOut(); } catch (e) {} location.reload(); }
   async function start() {
     if (started) return; started = true;
     if (!navigator.onLine) { started = false; setState('off', 'No internet'); window.addEventListener('online', start, { once: true }); return; }
@@ -3022,14 +3046,16 @@ const Cloud = (() => {
     try {
       if (!window.firebase) { await loadScript(base + 'firebase-app-compat.js'); await loadScript(base + 'firebase-auth-compat.js'); await loadScript(base + 'firebase-firestore-compat.js'); }
       if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
-      await firebase.auth().signInAnonymously();
+      const cur = await new Promise(r => { const un = firebase.auth().onAuthStateChanged(u => { un(); r(u); }); });
+      if (!cur) await firebase.auth().signInAnonymously();
+      cloudUserLabel();
       db = firebase.firestore(); ready = true; let first = true;
       db.collection('config').doc('main').onSnapshot(doc => handleConfigSnap(doc, pushConfig), cfgWarn);
       db.collection('logs').onSnapshot(snap => { const f = first; first = false; onSnap(snap, f); }, err => setState('err', err.code || err.message));
     } catch (e) { started = false; ready = false; setState('err', e.code || e.message); }
   }
   function info() { const st = $('cloudStatus').dataset.state; showToast(st === 'ok' ? 'Synced' : st === 'busy' ? 'Syncing' : st === 'err' ? 'Sync problem' : 'Not synced', st === 'ok' ? 'Reports are shared with all phones that use this app.' : (reason || 'Working offline. Reports are kept on this phone and will sync later.'), st === 'ok' ? 'fa-cloud' : 'fa-triangle-exclamation'); if (st !== 'ok' && st !== 'busy') { started = false; start(); } }
-  return { start, push, remove, info, pushConfig };
+  return { start, push, remove, info, pushConfig, login, logout };
 })();
 
 /* ===== language: English / Sinhala (per phone, not shared) ===== */

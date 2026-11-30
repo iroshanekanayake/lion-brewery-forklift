@@ -1,11 +1,37 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /logs/{logId} {
-      allow read, create, update, delete: if request.auth != null;
+
+    // Supervisor = signed in with Email/Password as one of these accounts.
+    // Replace with your real supervisor email(s) before publishing.
+    function isSupervisor() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.email in ['SUPERVISOR_EMAIL_HERE'];
     }
+    function signedIn() { return request.auth != null; }
+
+    function validLog(logId) {
+      let d = request.resource.data;
+      return d.id is string && d.id == logId
+        && d.keys().size() < 60
+        && (!('photos' in d) || d.photos.size() == 0);
+    }
+
+    match /logs/{logId} {
+      allow read: if signedIn();
+      // operators (anonymous) can add a new report
+      allow create: if signedIn() && validLog(logId);
+      // operators can correct their own fresh report for 60 minutes; after that only a supervisor
+      allow update: if validLog(logId) && (
+        isSupervisor() ||
+        (signedIn() && request.time.toMillis() - resource.data.createdAt < 3600000));
+      allow delete: if isSupervisor();
+    }
+
     match /config/{docId} {
-      allow read, create, update, delete: if request.auth != null;
+      allow read: if signedIn();
+      allow write: if isSupervisor();
     }
   }
 }

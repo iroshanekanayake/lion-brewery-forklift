@@ -151,3 +151,7 @@ Lion Brewery (Biyagama). A phone-friendly web app (PWA) for the daily 21-point f
 ## v10.4: Dark Coral is the default look again
 - A phone that has never picked a theme now starts with the original Dark Coral (orange) look. Fleet Pro is still in Settings > Application Theme Preset ("Fleet Pro (new look)"), and so are Sky Neumorphism and Official Corporate.
 - Only a theme the person really picks is remembered (a new setting name). Phones that got Fleet Pro automatically in v9 to v10.3 go back to Dark Coral; a phone that had really picked Sky or Corporate keeps it. Anyone who chose Fleet Pro on purpose has to pick it once more. Status bar colours are back to the original dark grey. Service worker v37, label v10.4.
+
+## v10-8: security
+- Firestore rules tightened (FIRESTORE_RULES.txt): delete and shared-settings changes need a supervisor Email/Password login. Operators can only add reports and correct them for 60 minutes.
+- Supervisor app: Settings > Cloud supervisor login. Replace SUPERVISOR_EMAIL_HERE in the rules with the real email first.
