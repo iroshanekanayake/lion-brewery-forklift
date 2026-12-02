@@ -160,3 +160,9 @@ Lion Brewery (Biyagama). A phone-friendly web app (PWA) for the daily 21-point f
 - Main app asks for supervisor sign-in on first open (email/password or Continue with Google). Session is kept after that.
 - Show/hide password eye. Settings > Test security checks the Firestore rules.
 - Rules: supervisor = eroshanekanayake@gmail.com via password or verified Google sign-in. For Google, add the site domain under Authentication > Settings > Authorized domains.
+
+## v10-10: operators can edit only their own inspection, only inside the edit time
+- Firestore rules (FIRESTORE_RULES.txt, PUBLISH THEM AGAIN in Firebase console): before, any operator could change ANY report for 60 minutes. Now an operator can change only a report that his own account sent (ownerUid), only inside the edit minutes set in Settings (default 20), and cannot change the owner or the send time. Supervisor (main app) can change any report any time.
+- Each new report is stamped with ownerUid. Reports sent before this version have no ownerUid: only the main app can edit them.
+- Operator app checks the time again when "Save Changes" is pressed, so a form opened at minute 19 cannot be saved at minute 40.
+- The main app now also saves operatorEditMinutes in config/main so the rules use the same minutes. Open the main app once so it is saved. Service worker v43.

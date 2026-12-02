@@ -20,14 +20,29 @@ service cloud.firestore {
         && (!('photos' in d) || d.photos.size() == 0);
     }
 
+    // Minutes an operator may correct their OWN report. The supervisor app saves this
+    // number (Settings) into config/main as operatorEditMinutes. Default 20. +2 min grace for slow networks.
+    function operatorEditMs() {
+      return (exists(/databases/$(database)/documents/config/main)
+        ? get(/databases/$(database)/documents/config/main).data.get('operatorEditMinutes', 20)
+        : 20) * 60000 + 120000;
+    }
+
     match /logs/{logId} {
       allow read: if signedIn();
-      // operators (anonymous) can add a new report
-      allow create: if signedIn() && validLog(logId);
-      // operators can correct their own fresh report for 60 minutes; after that only a supervisor
+      // a new report must be stamped with the sender's own account (ownerUid)
+      allow create: if signedIn() && validLog(logId)
+        && request.resource.data.ownerUid == request.auth.uid;
+      // supervisor: can change any report, any time.
+      // operator: ONLY the report he sent himself (same account), only inside the edit time,
+      //           and he cannot change the owner or the send time.
       allow update: if validLog(logId) && (
         isSupervisor() ||
-        (signedIn() && request.time.toMillis() - resource.data.createdAt < 3600000));
+        (signedIn()
+          && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.time.toMillis() - resource.data.createdAt < operatorEditMs()));
       allow delete: if isSupervisor();
     }
 

@@ -2171,7 +2171,7 @@ function renderPills() {
   $('modelPillGroup').innerHTML = appSettings.models.map(m => pill(m, selectedModel === m, 'selectModel')).join('');
 }
 /* ---- the Inspect form follows the clock: today's date and the shift that is running now (until the person picks something by hand) ---- */
-const APP_VERSION = 'v10.7';
+const APP_VERSION = 'v10.8';
 let dsTouched = false, hiddenAt = 0;
 function autoDateShift() {
   if (editingId || dsTouched) return;
@@ -2222,6 +2222,10 @@ function markAllChecklistPass() { CHECKLIST_ITEMS.forEach((_, i) => { checklistR
 
 async function handlePreCheckSubmit(e) {
   e.preventDefault();
+  if (OPERATOR_ONLY && editingId) {      // the correction time may have ended while the form was open
+    const cur = inspectionLogs.find(x => x.id === editingId);
+    if (!cur || !canEditRecord(cur)) { clearEditState(); showToast('Edit time is over', 'The correction time has ended. Ask a supervisor to change it in the main app.', 'fa-lock'); if (cur) openWeek(cur.forkliftNo, 'day', cur.date); else switchView('apk'); return; }
+  }
   const f = $('formForkliftNo').value, date = $('formInspectionDate').value, shift = $('formShiftTime').value, hm = parseFloat($('formHourMeter').value) || 0, remarks = $('formRemarks').value.trim();
   const fails = Object.keys(checklistResponses).filter(i => checklistResponses[i] === 'Fail').map(Number);
   if (fails.length && !remarks) { showToast('Remarks needed', 'Write a remark for: ' + fails.map(i => CHECKLIST_ITEMS[i].slice(4)).join(', '), 'fa-triangle-exclamation'); $('formRemarks').classList.add('ring-2', 'ring-red-500'); $('formRemarks').focus(); return; }
@@ -3008,11 +3012,13 @@ const Cloud = (() => {
   const LABEL = { ok: ['\u25CF Synced', '#16a34a'], off: ['\u25CF Not synced', '#6b7280'], err: ['\u25CF Sync problem', '#dc2626'], busy: ['\u25CF Syncing...', '#d97706'] };
   function setState(st, r) { reason = r || ''; const el = $('cloudStatus'); if (!el) return; el.textContent = LABEL[st][0]; el.style.background = LABEL[st][1]; el.dataset.state = st; }
   function loadScript(src) { return new Promise((res, rej) => { const t = document.createElement('script'); t.src = src; t.onload = res; t.onerror = () => rej(new Error('Could not load Firebase files (check internet)')); document.head.appendChild(t); }); }
-  function clean(l) { const c = JSON.parse(JSON.stringify(l)); c.photos = {}; if (!c.updatedAt) c.updatedAt = c.createdAt || Date.now(); return c; }
+  function clean(l) { const c = JSON.parse(JSON.stringify(l)); c.photos = {}; if (!c.updatedAt) c.updatedAt = c.createdAt || Date.now();
+    if (!c.ownerUid) { try { const u = firebase.auth().currentUser; if (u) c.ownerUid = u.uid; } catch (e) {} }   // who sent it: the Firestore rules let only this account (or a supervisor) correct it
+    return c; }
   async function push(l) { if (!ready) return; try { await db.collection('logs').doc(l.id).set(clean(l)); setState('ok'); } catch (e) { setState('err', e.code || e.message); } }
   let cfgWarned = false;
   function cfgWarn(e) { if (cfgWarned) return; cfgWarned = true; showToast('Settings not shared yet', 'Add the new rule from FIRESTORE_RULES.txt in the Firebase console (' + (e.code || e.message) + ').', 'fa-triangle-exclamation'); }
-  async function pushConfig(ts) { if (!ready || OPERATOR_ONLY) return; try { await db.collection('config').doc('main').set({ json: JSON.stringify(cfgPayload()), updatedAt: ts }); } catch (e) { cfgWarn(e); } }
+  async function pushConfig(ts) { if (!ready || OPERATOR_ONLY) return; try { await db.collection('config').doc('main').set({ json: JSON.stringify(cfgPayload()), updatedAt: ts, operatorEditMinutes: opEditMinutes() }); } catch (e) { cfgWarn(e); } }
   async function remove(id) { if (!ready) return; try { await db.collection('logs').doc(id).delete(); } catch (e) { setState('err', e.code || e.message); } }
   async function onSnap(snap, first) {
     let changed = false;
