@@ -881,7 +881,10 @@
                     </div>
 
                     <label class="flex items-center gap-2 text-xs font-bold" style="color: var(--text-main);"><input type="checkbox" id="settingAutoPeriod" onchange="onAutoPeriodChange()" class="w-4 h-4"> Follow today's date automatically (reporting year and month)</label>
-                                                <select id="settingYear" class="w-full border rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none" style="background-color: var(--bg-main); border-color: var(--border-color); color: var(--text-main);">
+                    <div class="grid grid-cols-2 gap-4">
+                        <div>
+                            <label for="settingYear" class="block text-xs font-bold uppercase mb-1.5" style="color: var(--text-main);">Active Reporting Year</label>
+                            <select id="settingYear" class="w-full border rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none" style="background-color: var(--bg-main); border-color: var(--border-color); color: var(--text-main);">
                                 <option value="2025">2025</option>
                                 <option value="2026" selected>2026</option>
                                 <option value="2027">2027</option>
@@ -2210,7 +2213,7 @@ function renderPills() {
   $('modelPillGroup').innerHTML = appSettings.models.map(m => pill(m, selectedModel === m, 'selectModel')).join('');
 }
 /* ---- the Inspect form follows the clock: today's date and the shift that is running now (until the person picks something by hand) ---- */
-const APP_VERSION = 'v11.0';
+const APP_VERSION = 'v11.4';
 let dsTouched = false, hiddenAt = 0;
 function autoDateShift() {
   if (editingId || dsTouched) return;
