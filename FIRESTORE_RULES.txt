@@ -6,7 +6,7 @@ service cloud.firestore {
     // Admin       = management, a permanent email address listed below (add more addresses inside the brackets, separated by commas).
     //               Admin signs in with "Continue with Google" using that address. Can do everything.
     // Supervisor  = ANY verified Google account (supervisors are contract staff who change often, so there is no list to maintain).
-    //               Can add forklifts and operators, edit and clear reports. Cannot delete reports, remove forklifts or change other settings.
+    //               Can manage the operator lists, edit and clear reports. Cannot delete reports, change the forklift list or any other setting.
     //               Accepted risk: anyone who knows the app address and has a Google account can act as a supervisor. See the IT brief.
     // Operator    = anonymous: can add a report and correct their own for a short time.
     function admins() { return ['eroshanekanayake@gmail.com']; }   // CHANGE to the permanent admin address(es) before go-live
@@ -64,10 +64,7 @@ service cloud.firestore {
 
     match /config/fleet {
       allow read: if signedIn();
-      allow create: if isSupervisor() && fleetShape();
-      // a supervisor may add or edit forklifts, never remove one: the new list must still contain every old unit
-      allow update: if fleetShape() && (isAdmin()
-        || (isSupervisor() && request.resource.data.units.keys().toSet().hasAll(resource.data.units.keys())));
+      allow create, update: if isAdmin() && fleetShape();   // the forklift list is admin only
       allow delete: if false;
     }
     match /config/people {

@@ -1008,7 +1008,7 @@
             </div>
 
             <!-- Forklift Fleet -->
-            <div class="neu-card rounded-3xl overflow-hidden shadow-2xl p-6 space-y-4">
+            <div id="setCardFleet" class="neu-card rounded-3xl overflow-hidden shadow-2xl p-6 space-y-4">
                 <div>
                     <h3 class="text-base font-extrabold flex items-center gap-2" style="color: var(--text-main);"><i class="fa-solid fa-truck-ramp-box" style="color: var(--accent-color);"></i><span>Forklift Fleet (<span id="fleetCount">0</span> units)</span></h3>
                     <p class="text-xs mt-0.5" style="color: var(--text-muted);">Add any forklift number or name. Owner and model are filled in automatically on the inspection form.</p>
@@ -2012,7 +2012,7 @@ function loadConfig() {
    Newest change wins, per document. The old single document config/main is only read (to migrate) and never written again. ---- */
 const CFG_PARTS = ['fleet', 'people', 'settings'];
 const KEY_CFG_TS3 = 'forklift_config_ts3';
-const canWritePart = p => IS_ADMIN || (IS_SUPERVISOR && p !== 'settings');
+const canWritePart = p => IS_ADMIN || (IS_SUPERVISOR && p === 'people');   // supervisor: operator lists only; forklifts and all other settings are admin only
 const unitMapKey = u => String(u || '').replace(/[.\/~*\[\]`]/g, '_').trim();
 function fleetToMap(arr) { const m = {}; (arr || []).forEach((f, i) => { let k = unitMapKey(f.unit) || ('unit' + i); while (m[k]) k += '_'; m[k] = { ...f, i }; }); return m; }
 function mapToFleet(m) { return Object.values(m || {}).sort((a, b) => (a.i || 0) - (b.i || 0)).map(f => { const c = { ...f }; delete c.i; return c; }); }
@@ -3263,7 +3263,10 @@ window.addEventListener('DOMContentLoaded', async () => {
   if (OPERATOR_ONLY) ['bnavToday', 'navTodayBtn', 'bnavLang', 'navLangBtn'].forEach(id => { const el = $(id); if (el) el.style.display = ''; });
   if (IS_SUPERVISOR) ['bnavLang', 'navLangBtn'].forEach(id => { const el = $(id); if (el) el.style.display = ''; });
   if (IS_SUPERVISOR) ['bnavReport', 'navReportBtn'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; });
-  if (IS_SUPERVISOR) { ['setCardMain', 'setCardPin'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; }); document.querySelectorAll('[onclick*="selfTest"]').forEach(b => { b.style.display = 'none'; }); }
+  if (IS_SUPERVISOR) {                                  // supervisor Settings: no forklift list and no system settings; PIN, cloud login and operator management stay
+    ['setCardMain', 'setCardFleet'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; });
+    [['bnavDashboard', 'bnavLang'], ['navDashboardBtn', 'navLangBtn']].forEach(([h, l]) => { const a = $(h), b = $(l); if (a && b && b.parentNode) b.parentNode.insertBefore(a, b); });   // Home takes the middle place, Language moves one place right
+  }
   if (OPERATOR_ONLY) ['bnavDashboard', 'bnavReport', 'bnavSettings', 'navDashboardBtn', 'navReportBtn', 'navSettingsBtn'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; });
   watchDateShift();
   renderDashboard(); switchView('apk'); handleDeepLink(); renderPinState();
