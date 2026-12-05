@@ -1,7 +1,7 @@
 {
-  "name": "Forklift Safety & Pre-Check Management System",
-  "short_name": "Forklift Safety",
-  "description": "Forklift Safety & Pre-Check Management System",
+  "name": "Forklift Supervisor - Lion Brewery",
+  "short_name": "Forklift Supervisor",
+  "description": "Forklift Supervisor - Lion Brewery",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

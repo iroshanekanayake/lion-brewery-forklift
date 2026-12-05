@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-title" content="Forklift Safety">
+    <meta name="apple-mobile-web-app-title" content="Forklift Supervisor">
     <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <meta name="format-detection" content="telephone=no">
     <meta name="theme-color" content="#111215">
@@ -13,7 +13,7 @@
     <link rel="manifest" href="./manifest.json">
     <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32.png">
     <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
-    <title>LION BREWERY CEYLON PLC — Forklift Safety & Pre-Check</title>
+    <title>Forklift Supervisor - Lion Brewery</title>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Google Fonts: Inter -->
@@ -848,7 +848,7 @@
         <!-- VIEW 3: SETTINGS VIEW                                                 -->
         <!-- ===================================================================== -->
         <section id="viewSettings" class="hidden max-w-3xl mx-auto space-y-6">
-            <div class="neu-card rounded-3xl overflow-hidden shadow-2xl">
+            <div id="setCardMain" class="neu-card rounded-3xl overflow-hidden shadow-2xl">
                 <div class="px-6 py-5 border-b flex items-center justify-between" style="border-color: var(--border-color);">
                     <div>
                         <h2 class="text-lg font-extrabold flex items-center gap-2" style="color: var(--text-main);">
@@ -979,7 +979,7 @@
             </div>
 
             <!-- Supervisor PIN -->
-            <div class="neu-card rounded-3xl overflow-hidden shadow-2xl p-6 space-y-4">
+            <div id="setCardPin" class="neu-card rounded-3xl overflow-hidden shadow-2xl p-6 space-y-4">
                 <div class="flex items-center justify-between gap-3 flex-wrap">
                     <div class="min-w-0">
                         <h3 class="text-base font-extrabold flex items-center gap-2" style="color: var(--text-main);"><i class="fa-solid fa-lock" style="color: var(--accent-color);"></i><span>Supervisor PIN</span> <span id="pinState" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold"></span></h3>
@@ -1977,7 +1977,12 @@ function mergeBackupLogs() {
 }
 const KEY_CFG_TS = 'forklift_config_ts';
 function cfgPayload() { return { appSettings, departmentEmployees, fleet, deleteWindowHours }; }
-function saveConfig() { try { localStorage.setItem(KEY_CFG, JSON.stringify(cfgPayload())); const ts = Date.now(); localStorage.setItem(KEY_CFG_TS, String(ts)); Cloud.pushConfig(ts); } catch (e) {} }
+function saveConfig() {
+  try { localStorage.setItem(KEY_CFG, JSON.stringify(cfgPayload())); } catch (e) {}
+  let dirty = false;
+  for (const p of CFG_PARTS) { if (!canWritePart(p)) continue; const sg = sigOf(p); if (cfgSig[p] !== sg) { cfgSig[p] = sg; cfgTs[p] = Date.now(); dirty = true; } }
+  if (dirty) { saveCfgTs(); Cloud.pushConfig(); }
+}
 function loadConfig() {
   try {
     const c = JSON.parse(localStorage.getItem(KEY_CFG));
@@ -2000,24 +2005,57 @@ function loadConfig() {
     if (Array.isArray(c.fleet) && c.fleet.length && fleet.length < c.fleet.length) saveConfig();
   } catch (e) {}
 }
-/* ---- shared settings (forklifts, operators, supervisors, owners...) : newest change wins, the cloud copy is shared by every phone ---- */
-function applyRemoteConfig(c, ts) {
-  if (c.appSettings) appSettings = { ...appSettings, ...c.appSettings };
-  if (c.departmentEmployees) departmentEmployees = c.departmentEmployees;
-  if (Array.isArray(c.fleet) && c.fleet.length) fleet = c.fleet;
-  if (c.deleteWindowHours > 0) deleteWindowHours = c.deleteWindowHours;
-  try { localStorage.setItem(KEY_CFG, JSON.stringify(cfgPayload())); localStorage.setItem(KEY_CFG_TS, String(ts)); } catch (e) {}
+/* ---- shared settings live in three cloud documents so the rules can give each role its own rights:
+   config/fleet    supervisor + admin (a supervisor can add forklifts but never remove one: the rules compare the unit names)
+   config/people   supervisor + admin (operator lists)
+   config/settings admin only (owners, models, departments, supervisors, time limits, WhatsApp number ...)
+   Newest change wins, per document. The old single document config/main is only read (to migrate) and never written again. ---- */
+const CFG_PARTS = ['fleet', 'people', 'settings'];
+const KEY_CFG_TS3 = 'forklift_config_ts3';
+const canWritePart = p => IS_ADMIN || (IS_SUPERVISOR && p !== 'settings');
+const unitMapKey = u => String(u || '').replace(/[.\/~*\[\]`]/g, '_').trim();
+function fleetToMap(arr) { const m = {}; (arr || []).forEach((f, i) => { let k = unitMapKey(f.unit) || ('unit' + i); while (m[k]) k += '_'; m[k] = { ...f, i }; }); return m; }
+function mapToFleet(m) { return Object.values(m || {}).sort((a, b) => (a.i || 0) - (b.i || 0)).map(f => { const c = { ...f }; delete c.i; return c; }); }
+function partDoc(p) {
+  if (p === 'fleet') return { units: fleetToMap(fleet) };
+  if (p === 'people') return { json: JSON.stringify({ departmentEmployees }) };
+  return { json: JSON.stringify({ appSettings, deleteWindowHours }) };
+}
+const sigOf = p => JSON.stringify(partDoc(p));
+const cfgSig = {};
+const cfgTs = (() => {
+  try { const t = JSON.parse(localStorage.getItem(KEY_CFG_TS3)); if (t) return { fleet: Number(t.fleet) || 0, people: Number(t.people) || 0, settings: Number(t.settings) || 0 }; } catch (e) {}
+  const old = parseInt((() => { try { return localStorage.getItem(KEY_CFG_TS); } catch (e) { return '0'; } })() || '0', 10) || 0;
+  return { fleet: old, people: old, settings: old };
+})();
+function saveCfgTs() { try { localStorage.setItem(KEY_CFG_TS3, JSON.stringify(cfgTs)); } catch (e) {} }
+function cfgBaseline() { CFG_PARTS.forEach(p => { cfgSig[p] = sigOf(p); }); }
+function applyPart(p, d, ts) {
+  if (p === 'fleet') { const a = mapToFleet(d.units); if (a.length) fleet = a; }
+  else {
+    const o = JSON.parse(d.json);
+    if (p === 'people') { if (o.departmentEmployees) departmentEmployees = o.departmentEmployees; }
+    else { if (o.appSettings) appSettings = { ...appSettings, ...o.appSettings }; if (o.deleteWindowHours > 0) deleteWindowHours = o.deleteWindowHours; }
+  }
+  cfgTs[p] = ts; cfgSig[p] = sigOf(p); saveCfgTs();
+  try { localStorage.setItem(KEY_CFG, JSON.stringify(cfgPayload())); } catch (e) {}
   try { initApkForm(); if (!$('viewSettings').classList.contains('hidden')) initSettingsView(); if (!$('viewWeek').classList.contains('hidden')) renderWeek(); renderDashboard(); } catch (e) {}
 }
-function handleConfigSnap(doc, pushFn) {
-  const localTs = parseInt(localStorage.getItem(KEY_CFG_TS) || '0', 10) || 0;
-  if (!doc.exists) {                                           // nothing in the cloud yet: the first supervisor phone with saved settings shares them
-    if (!OPERATOR_ONLY && localStorage.getItem(KEY_CFG)) { const ts = localTs || Date.now(); try { localStorage.setItem(KEY_CFG_TS, String(ts)); } catch (e) {} pushFn(ts); }
+function handlePartSnap(p, doc, pushFn) {
+  const localTs = cfgTs[p] || 0;
+  if (!doc.exists) {                                          // not in the cloud yet: the admin phone that holds saved settings uploads them (this is also the migration from config/main)
+    if (IS_ADMIN && localStorage.getItem(KEY_CFG)) { if (!localTs) { cfgTs[p] = Date.now(); saveCfgTs(); } pushFn(p); }
     return;
   }
   const d = doc.data() || {}, ts = d.updatedAt || 0;
-  if (ts > localTs) { try { applyRemoteConfig(JSON.parse(d.json), ts); } catch (e) {} }
-  else if (localTs > ts && !OPERATOR_ONLY) pushFn(localTs);
+  try { if (ts > localTs) applyPart(p, d, ts); else if (localTs > ts && canWritePart(p)) pushFn(p); } catch (e) {}
+}
+function applyLegacyConfig(c, ts, exists) {                   // old config/main: used only for a part that has no document of its own yet
+  for (const p of CFG_PARTS) {
+    if (exists[p] || ts <= (cfgTs[p] || 0)) continue;
+    const d = p === 'fleet' ? { units: fleetToMap(Array.isArray(c.fleet) ? c.fleet : []) } : { json: JSON.stringify(p === 'people' ? { departmentEmployees: c.departmentEmployees } : { appSettings: c.appSettings, deleteWindowHours: c.deleteWindowHours }) };
+    try { applyPart(p, d, ts); } catch (e) {}
+  }
 }
 const byNewest = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0);
 function newLogId(date) { const prefix = 'CHK-' + date.replaceAll('-', '') + '-'; let max = 0; for (const l of inspectionLogs) if (l.id && l.id.startsWith(prefix)) max = Math.max(max, parseInt(l.id.slice(prefix.length), 10) || 0); return prefix + String(max + 1).padStart(3, '0'); }
@@ -2072,21 +2110,22 @@ function cancelEdit() { const l = inspectionLogs.find(x => x.id === editingId); 
 
 /* Operators only need Inspect + Weekly. Home, Monthly and Settings need the supervisor PIN. */
 /* OPERATOR_ONLY = true builds the operator app: only Inspect + Weekly, no Home / Monthly / Settings at all. */
-const OPERATOR_ONLY = false;
+const APP_ROLE = 'supervisor';   /* 'operator' | 'supervisor' | 'admin' : the three builds share this one file; only this line differs */
+const OPERATOR_ONLY = APP_ROLE === 'operator', IS_SUPERVISOR = APP_ROLE === 'supervisor', IS_ADMIN = APP_ROLE === 'admin';
 /* Which phone sent an inspection. In the operator app only that same phone can edit it afterwards; the main (supervisor) app can edit all. */
 const DEVICE_ID = (() => { try { let d = localStorage.getItem('forklift_device_id'); if (!d) { d = 'd' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); localStorage.setItem('forklift_device_id', d); } return d; } catch (e) { return 'd-unknown'; } })();
 const isMine = l => !!(l && l.deviceId && l.deviceId === DEVICE_ID);
 const opEditMinutes = () => Math.max(1, parseInt(appSettings.operatorEditMinutes, 10) || 20);
 const opMinutesLeft = l => l.createdAt ? opEditMinutes() - (Date.now() - l.createdAt) / 60000 : 0;
 const canEditRecord = l => !OPERATOR_ONLY || (isMine(l) && opMinutesLeft(l) > 0);
-const PIN_VIEWS = ['report', 'settings', 'qr'];     // Home is open; Monthly and Settings need the supervisor PIN
+const PIN_VIEWS = ['report', 'settings', 'qr'];     // Home is open; Monthly, Settings and QR need a signed-in supervisor / admin account (Monthly: admin only)
 function switchView(v) {
   if (v !== 'apk' && editingId) clearEditState();
   if (OPERATOR_ONLY && (v === 'dashboard' || PIN_VIEWS.includes(v))) return;
+  if (IS_SUPERVISOR && v === 'report') return;          // Monthly report: admin only
   if (PIN_VIEWS.includes(v)) {
-    if (Pin.isUnlocked()) return _switchView(v);
-    requireSupervisor().then(ok => { if (ok) _switchView(v); });
-    return;
+    if (Cloud.isSignedIn()) return _switchView(v);
+    Cloud.login(); return;                              // the person's own account is the key; the cloud rules do the real checking
   }
   Pin.lock();                       // back on an operator screen: lock again so the next person needs the PIN
   _switchView(v);
@@ -2171,7 +2210,7 @@ function renderPills() {
   $('modelPillGroup').innerHTML = appSettings.models.map(m => pill(m, selectedModel === m, 'selectModel')).join('');
 }
 /* ---- the Inspect form follows the clock: today's date and the shift that is running now (until the person picks something by hand) ---- */
-const APP_VERSION = 'v10.8';
+const APP_VERSION = 'v11.0';
 let dsTouched = false, hiddenAt = 0;
 function autoDateShift() {
   if (editingId || dsTouched) return;
@@ -2185,7 +2224,7 @@ function watchDateShift() {
     if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000) dsTouched = false;      // back after a while: start fresh
     if (!$('viewApk').classList.contains('hidden') && !editingId) { autoDateShift(); onForkliftChange(); }
   });
-  const v = $('appVer'); if (v) v.textContent = (OPERATOR_ONLY ? 'Operator app' : 'Main app') + ' \u00B7 ' + APP_VERSION;
+  const v = $('appVer'); if (v) v.textContent = (OPERATOR_ONLY ? 'Operator app' : IS_SUPERVISOR ? 'Supervisor app' : 'Admin app') + ' \u00B7 ' + APP_VERSION;
 }
 function initApkForm() {
   const keep = { f: $('formForkliftNo').value, d: $('formDepartment').value, o: $('formOperator').value, s: $('formSupervisor').value };
@@ -2222,10 +2261,6 @@ function markAllChecklistPass() { CHECKLIST_ITEMS.forEach((_, i) => { checklistR
 
 async function handlePreCheckSubmit(e) {
   e.preventDefault();
-  if (OPERATOR_ONLY && editingId) {      // the correction time may have ended while the form was open
-    const cur = inspectionLogs.find(x => x.id === editingId);
-    if (!cur || !canEditRecord(cur)) { clearEditState(); showToast('Edit time is over', 'The correction time has ended. Ask a supervisor to change it in the main app.', 'fa-lock'); if (cur) openWeek(cur.forkliftNo, 'day', cur.date); else switchView('apk'); return; }
-  }
   const f = $('formForkliftNo').value, date = $('formInspectionDate').value, shift = $('formShiftTime').value, hm = parseFloat($('formHourMeter').value) || 0, remarks = $('formRemarks').value.trim();
   const fails = Object.keys(checklistResponses).filter(i => checklistResponses[i] === 'Fail').map(Number);
   if (fails.length && !remarks) { showToast('Remarks needed', 'Write a remark for: ' + fails.map(i => CHECKLIST_ITEMS[i].slice(4)).join(', '), 'fa-triangle-exclamation'); $('formRemarks').classList.add('ring-2', 'ring-red-500'); $('formRemarks').focus(); return; }
@@ -2344,7 +2379,7 @@ function renderDashboard() {
   $('logsTableBody').innerHTML = rows.slice(0, 200).map(l => {
     const hasFail = failed(l), left = hoursLeft(l);
     const badge = hasFail && !l.defectResolved ? '<span class="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-red-500/15 text-red-500 border border-red-500/30">Defect Fail</span>' : '<span class="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">' + (hasFail ? 'Cleared' : 'All Pass') + '</span>';
-    const del = left > 0 ? `<button type="button" onclick="deleteLog('${l.id}')" title="Delete (${Math.floor(left)} h left)" class="ml-2 w-8 h-8 rounded-xl bg-red-500/15 text-red-500 hover:bg-red-500/25"><i class="fa-solid fa-trash-can text-xs"></i></button>` : `<span title="Locked after ${deleteWindowHours} hours" class="ml-2 inline-flex w-8 h-8 items-center justify-center rounded-xl opacity-40" style="color: var(--text-muted);"><i class="fa-solid fa-lock text-xs"></i></span>`;
+    const del = left > 0 && !IS_SUPERVISOR ? `<button type="button" onclick="deleteLog('${l.id}')" title="Delete (${Math.floor(left)} h left)" class="ml-2 w-8 h-8 rounded-xl bg-red-500/15 text-red-500 hover:bg-red-500/25"><i class="fa-solid fa-trash-can text-xs"></i></button>` : `<span title="Locked after ${deleteWindowHours} hours" class="ml-2 inline-flex w-8 h-8 items-center justify-center rounded-xl opacity-40" style="color: var(--text-muted);"><i class="fa-solid fa-lock text-xs"></i></span>`;
     return `<tr class="hover:bg-white/5 transition-all"><td class="py-3.5 px-4"><p class="font-bold" style="color: var(--text-main);">${esc(l.date)}</p><p class="text-[11px]" style="color: var(--text-muted);">${esc(l.shift.split(' ')[0])} Shift</p></td><td class="py-3.5 px-4 font-extrabold" style="color: var(--accent-color);">${esc(l.forkliftNo)}</td><td class="py-3.5 px-4"><p class="font-semibold" style="color: var(--text-main);">${esc(l.owner)}</p><p class="text-[11px]" style="color: var(--text-muted);">${esc(l.model)}</p></td><td class="py-3.5 px-4" style="color: var(--text-main);">${esc(l.department)}</td><td class="py-3.5 px-4 font-semibold" style="color: var(--text-main);">${esc(l.operator)}</td><td class="py-3.5 px-4" style="color: var(--text-muted);">${esc(l.supervisor)}</td><td class="py-3.5 px-4 font-bold" style="color: var(--text-main);">${esc(l.hourMeter)} HRS</td><td class="py-3.5 px-4">${badge}</td><td class="py-3.5 px-4 text-right whitespace-nowrap"><button type="button" onclick="openA4Modal('${l.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold border transition-all" style="background-color: var(--bg-main); border-color: var(--border-color); color: var(--accent-color);"><i class="fa-solid fa-file-pdf mr-1"></i> View Sheet</button>${del}</td></tr>`;
   }).join('') + (rows.length > 200 ? `<tr><td colspan="9" class="py-3 px-4 text-center text-[11px]" style="color: var(--text-muted);">Showing the latest 200 of ${rows.length}. Use the search box or export a CSV for the rest.</td></tr>` : '');
   renderTrendChart();
@@ -2377,6 +2412,7 @@ async function toggleDefectResolution(id) {
 }
 async function deleteLog(id) {
   const l = inspectionLogs.find(x => x.id === id); if (!l) return;
+  if (IS_SUPERVISOR) { showToast('Admin only', 'Only an admin can delete a report.', 'fa-lock'); return; }
   if (hoursLeft(l) <= 0) { showToast('Locked', `Reports older than ${deleteWindowHours} hours cannot be deleted.`, 'fa-lock'); return; }
   if (!(await requireSupervisor())) { renderPinState(); return; } renderPinState();
   if (!confirm(`Delete report ${id} (${l.forkliftNo}, ${l.date})? This cannot be undone.`)) return;
@@ -2433,7 +2469,7 @@ function renderFleetManagement() {
   const q = ($('fleetSearch').value || '').toLowerCase(); $('fleetCount').textContent = fleet.length;
   $('newFleetOwner').innerHTML = optHtml(appSettings.owners, '', 'Owner (optional)'); $('newFleetModel').innerHTML = optHtml(appSettings.models, '', 'Model (optional)');
   const rows = fleet.map((f, i) => ({ f, i })).filter(({ f }) => f.unit.toLowerCase().includes(q));
-  $('fleetList').innerHTML = rows.length ? rows.map(({ f, i }) => `<div class="py-2 px-2 flex items-center gap-2 text-xs border-b last:border-b-0" style="border-color: var(--border-color); color: var(--text-main);"><span class="font-extrabold w-28 shrink-0 leading-tight break-words">${esc(f.unit)}</span><select onchange="updateFleetUnit(${i}, 'owner', this.value)" class="${INPUT_CLS} flex-1 min-w-0" style="${INPUT_STY}">${optHtml(appSettings.owners, f.owner, '-')}</select><select onchange="updateFleetUnit(${i}, 'model', this.value)" class="${INPUT_CLS} flex-1 min-w-0" style="${INPUT_STY}">${optHtml(appSettings.models, f.model, '-')}</select><button type="button" onclick="removeFleetUnit(${i})" class="w-7 h-7 rounded-lg bg-red-500/15 text-red-500 hover:bg-red-500/25 shrink-0" title="Remove"><i class="fa-solid fa-trash-can text-xs"></i></button></div>`).join('') : '<p class="p-3 text-xs text-center" style="color: var(--text-muted);">No forklifts match.</p>';
+  $('fleetList').innerHTML = rows.length ? rows.map(({ f, i }) => `<div class="py-2 px-2 flex items-center gap-2 text-xs border-b last:border-b-0" style="border-color: var(--border-color); color: var(--text-main);"><span class="font-extrabold w-28 shrink-0 leading-tight break-words">${esc(f.unit)}</span><select onchange="updateFleetUnit(${i}, 'owner', this.value)" class="${INPUT_CLS} flex-1 min-w-0" style="${INPUT_STY}">${optHtml(appSettings.owners, f.owner, '-')}</select><select onchange="updateFleetUnit(${i}, 'model', this.value)" class="${INPUT_CLS} flex-1 min-w-0" style="${INPUT_STY}">${optHtml(appSettings.models, f.model, '-')}</select>${IS_SUPERVISOR ? '' : `<button type="button" onclick="removeFleetUnit(${i})" class="w-7 h-7 rounded-lg bg-red-500/15 text-red-500 hover:bg-red-500/25 shrink-0" title="Remove"><i class="fa-solid fa-trash-can text-xs"></i></button>`}</div>`).join('') : '<p class="p-3 text-xs text-center" style="color: var(--text-muted);">No forklifts match.</p>';
 }
 /* The same forklift number may exist more than once when the owner (company) or fuel type differs. The first one keeps the plain
    number; the others are named "FL 07 (Other, Battery)" so every forklift still has its own records, hour meter and report. */
@@ -2455,6 +2491,7 @@ function addFleetUnit() {
 }
 function updateFleetUnit(i, field, val) { fleet[i][field] = val; saveConfig(); }
 async function removeFleetUnit(i) {
+  if (IS_SUPERVISOR) { showToast('Admin only', 'Only an admin can remove a forklift from the list.', 'fa-lock'); return; }
   if (!(await requireSupervisor())) { renderPinState(); return; } renderPinState(); const u = fleet[i].unit, used = inspectionLogs.some(l => l.forkliftNo === u);
   if (!confirm(`Remove ${u} from the forklift list?` + (used ? ' Its past reports stay in the records.' : ''))) return;
   fleet.splice(i, 1); saveConfig(); renderFleetManagement();
@@ -3009,16 +3046,18 @@ const FIREBASE_CONFIG = {
 const Cloud = (() => {
   let db = null, ready = false, started = false, reason = '';
   const base = 'https://www.gstatic.com/firebasejs/10.12.2/';
+  const cloudTs = {}, partExists = {};
   const LABEL = { ok: ['\u25CF Synced', '#16a34a'], off: ['\u25CF Not synced', '#6b7280'], err: ['\u25CF Sync problem', '#dc2626'], busy: ['\u25CF Syncing...', '#d97706'] };
   function setState(st, r) { reason = r || ''; const el = $('cloudStatus'); if (!el) return; el.textContent = LABEL[st][0]; el.style.background = LABEL[st][1]; el.dataset.state = st; }
   function loadScript(src) { return new Promise((res, rej) => { const t = document.createElement('script'); t.src = src; t.onload = res; t.onerror = () => rej(new Error('Could not load Firebase files (check internet)')); document.head.appendChild(t); }); }
-  function clean(l) { const c = JSON.parse(JSON.stringify(l)); c.photos = {}; if (!c.updatedAt) c.updatedAt = c.createdAt || Date.now();
-    if (!c.ownerUid) { try { const u = firebase.auth().currentUser; if (u) c.ownerUid = u.uid; } catch (e) {} }   // who sent it: the Firestore rules let only this account (or a supervisor) correct it
-    return c; }
-  async function push(l) { if (!ready) return; try { await db.collection('logs').doc(l.id).set(clean(l)); setState('ok'); } catch (e) { setState('err', e.code || e.message); } }
+  function myUid() { try { const u = firebase.auth().currentUser; return u ? u.uid : ''; } catch (e) { return ''; } }
+  function clean(l) { const c = JSON.parse(JSON.stringify(l)); c.photos = {}; if (!c.updatedAt) c.updatedAt = c.createdAt || Date.now(); if (!c.uid) c.uid = myUid(); return c; }
+  async function push(l) { if (!ready) return; try { await db.collection('logs').doc(l.id).set(clean(l)); setState('ok'); } catch (e) { if (e.code === 'permission-denied' && l.uid && l.uid !== myUid()) return; /* someone else's report: only its owner or a supervisor may rewrite it */ setState('err', e.code || e.message); } }
   let cfgWarned = false;
   function cfgWarn(e) { if (cfgWarned) return; cfgWarned = true; showToast('Settings not shared yet', 'Add the new rule from FIRESTORE_RULES.txt in the Firebase console (' + (e.code || e.message) + ').', 'fa-triangle-exclamation'); }
-  async function pushConfig(ts) { if (!ready || OPERATOR_ONLY) return; try { await db.collection('config').doc('main').set({ json: JSON.stringify(cfgPayload()), updatedAt: ts, operatorEditMinutes: opEditMinutes() }); } catch (e) { cfgWarn(e); } }
+  async function pushPart(p) { if (!ready || !canWritePart(p)) return; const ts = cfgTs[p] || Date.now(); try { await db.collection('config').doc(p).set({ ...partDoc(p), updatedAt: ts }); cloudTs[p] = ts; } catch (e) { cfgWarn(e); } }
+  function pushConfig() { CFG_PARTS.forEach(p => { if (canWritePart(p) && (cfgTs[p] || 0) > (cloudTs[p] || 0)) pushPart(p); }); }
+  function isSignedIn() { try { const u = window.firebase && firebase.apps && firebase.apps.length ? firebase.auth().currentUser : null; return !!(u && !u.isAnonymous); } catch (e) { return false; } }
   async function remove(id) { if (!ready) return; try { await db.collection('logs').doc(id).delete(); } catch (e) { setState('err', e.code || e.message); } }
   async function onSnap(snap, first) {
     let changed = false;
@@ -3063,14 +3102,14 @@ const Cloud = (() => {
   async function login() { if (OPERATOR_ONLY) return; if (!window.firebase || !firebase.apps.length) await start(); showGate(true); }
   async function selfTest() {
     if (!ready || !navigator.onLine) { showToast('Not ready', 'Wait until it says Synced (needs internet), then try again.', 'fa-triangle-exclamation'); return; }
-    const u = firebase.auth().currentUser, sup = !!(u && !u.isAnonymous);
+    const u = firebase.auth().currentUser, signed = !!(u && !u.isAnonymous);
     const lim = p => Promise.race([p, new Promise(r => setTimeout(() => r('timeout'), 8000))]);
     const run = async f => { try { const r = await lim(f()); return r === 'timeout' ? 'timeout' : 'allowed'; } catch (e) { return e.code === 'permission-denied' ? 'denied' : 'error ' + (e.code || ''); } };
     const rd = await run(() => db.collection('logs').limit(1).get());
-    const dl = await run(() => db.collection('logs').doc('_probe').delete());
-    const dc = await run(() => db.collection('config').doc('_probe').delete());
-    const want = sup ? 'allowed' : 'denied', ok = rd === 'allowed' && dl === want && dc === want;
-    showToast('Security test: ' + (ok ? 'PASS' : 'FAIL'), (sup ? 'Supervisor' : 'Not signed in') + '. Read: ' + rd + '. Delete reports: ' + dl + '. Change settings: ' + dc + '. Expected ' + want + ' for the last two.', ok ? 'fa-shield-halved' : 'fa-triangle-exclamation');
+    const dl = await run(() => db.collection('logs').doc('_probe').delete());       // only an admin may delete reports
+    const dc = await run(() => db.collection('config').doc('settings').delete());   // nobody may delete a settings document
+    const wantDl = signed && IS_ADMIN ? 'allowed' : 'denied', ok = rd === 'allowed' && dl === wantDl && dc === 'denied';
+    showToast('Security test: ' + (ok ? 'PASS' : 'FAIL'), (signed ? (IS_ADMIN ? 'Admin' : 'Signed in') : 'Not signed in') + '. Read: ' + rd + '. Delete reports: ' + dl + ' (expected ' + wantDl + '). Delete settings: ' + dc + ' (expected denied).', ok ? 'fa-shield-halved' : 'fa-triangle-exclamation');
   }
   async function logout() { try { await firebase.auth().signOut(); } catch (e) {} location.reload(); }
   async function start() {
@@ -3085,12 +3124,13 @@ const Cloud = (() => {
       cloudUserLabel();
       { const cu = firebase.auth().currentUser; if (!OPERATOR_ONLY && cu && cu.isAnonymous) showGate(false); }
       db = firebase.firestore(); ready = true; let first = true;
-      db.collection('config').doc('main').onSnapshot(doc => handleConfigSnap(doc, pushConfig), cfgWarn);
+      CFG_PARTS.forEach(p => db.collection('config').doc(p).onSnapshot(doc => { partExists[p] = doc.exists; if (doc.exists) cloudTs[p] = (doc.data() || {}).updatedAt || 0; handlePartSnap(p, doc, pushPart); }, cfgWarn));
+      db.collection('config').doc('main').onSnapshot(doc => { if (!doc.exists) return; try { const d = doc.data() || {}; applyLegacyConfig(JSON.parse(d.json), d.updatedAt || 0, partExists); } catch (e) {} }, () => {});
       db.collection('logs').onSnapshot(snap => { const f = first; first = false; onSnap(snap, f); }, err => setState('err', err.code || err.message));
     } catch (e) { started = false; ready = false; setState('err', e.code || e.message); }
   }
   function info() { const st = $('cloudStatus').dataset.state; showToast(st === 'ok' ? 'Synced' : st === 'busy' ? 'Syncing' : st === 'err' ? 'Sync problem' : 'Not synced', st === 'ok' ? 'Reports are shared with all phones that use this app.' : (reason || 'Working offline. Reports are kept on this phone and will sync later.'), st === 'ok' ? 'fa-cloud' : 'fa-triangle-exclamation'); if (st !== 'ok' && st !== 'busy') { started = false; start(); } }
-  return { start, push, remove, info, pushConfig, login, logout, selfTest };
+  return { start, push, remove, info, pushConfig, login, logout, selfTest, isSignedIn };
 })();
 
 /* ===== language: English / Sinhala (per phone, not shared) ===== */
@@ -3215,12 +3255,15 @@ function renderLangButtons() { const e = $('langEn'), s = $('langSi'); if (!e ||
 /* ---- start ---- */
 window.addEventListener('DOMContentLoaded', async () => {
   changeTheme(savedTheme(), true);
-  loadConfig(); try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+  loadConfig(); cfgBaseline(); try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
   initApkForm(); renderDashboard();
   try { inspectionLogs = (await LogDB.all()).sort(byNewest); } catch (e) { showToast('Saving is off', 'This browser cannot store records. Export CSV often.', 'fa-triangle-exclamation'); }
   mergeBackupLogs();
   Cloud.start();
   if (OPERATOR_ONLY) ['bnavToday', 'navTodayBtn', 'bnavLang', 'navLangBtn'].forEach(id => { const el = $(id); if (el) el.style.display = ''; });
+  if (IS_SUPERVISOR) ['bnavLang', 'navLangBtn'].forEach(id => { const el = $(id); if (el) el.style.display = ''; });
+  if (IS_SUPERVISOR) ['bnavReport', 'navReportBtn'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; });
+  if (IS_SUPERVISOR) { ['setCardMain', 'setCardPin'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; }); document.querySelectorAll('[onclick*="selfTest"]').forEach(b => { b.style.display = 'none'; }); }
   if (OPERATOR_ONLY) ['bnavDashboard', 'bnavReport', 'bnavSettings', 'navDashboardBtn', 'navReportBtn', 'navSettingsBtn'].forEach(id => { const el = $(id); if (el) el.style.display = 'none'; });
   watchDateShift();
   renderDashboard(); switchView('apk'); handleDeepLink(); renderPinState();

@@ -161,8 +161,21 @@ Lion Brewery (Biyagama). A phone-friendly web app (PWA) for the daily 21-point f
 - Show/hide password eye. Settings > Test security checks the Firestore rules.
 - Rules: supervisor = eroshanekanayake@gmail.com via password or verified Google sign-in. For Google, add the site domain under Authentication > Settings > Authorized domains.
 
-## v10-10: operators can edit only their own inspection, only inside the edit time
-- Firestore rules (FIRESTORE_RULES.txt, PUBLISH THEM AGAIN in Firebase console): before, any operator could change ANY report for 60 minutes. Now an operator can change only a report that his own account sent (ownerUid), only inside the edit minutes set in Settings (default 20), and cannot change the owner or the send time. Supervisor (main app) can change any report any time.
-- Each new report is stamped with ownerUid. Reports sent before this version have no ownerUid: only the main app can edit them.
-- Operator app checks the time again when "Save Changes" is pressed, so a form opened at minute 19 cannot be saved at minute 40.
-- The main app now also saves operatorEditMinutes in config/main so the rules use the same minutes. Open the main app once so it is saved. Service worker v43.
+## v10-10: security hardening (supervisor app)
+- Firestore rules (FIRESTORE_RULES.txt) tightened: a new report must carry the writer's own `uid` and a `createdAt` that is not in the future; an operator can correct only a report created by the same sign-in, cannot change `createdAt` or `uid`, and only for 60 minutes; shared settings accept only the `json` and `updatedAt` fields; every other path is closed.
+- App: each report now stores the writer's Firebase `uid` (added when it is sent to the cloud). A phone no longer shows "Sync problem" when the cloud refuses to rewrite another person's report.
+- ROLL-OUT ORDER: upload the new app files to both sites FIRST and let the phones update (service worker v43), THEN publish the new rules. Phones still on the old app would be refused by the new rules.
+- Reports created before v10-10 have no `uid`: operators can no longer correct them (supervisors still can). This is intended.
+- Not changed (needs a machine with internet): Tailwind CSS, Chart.js, Font Awesome and fonts are still loaded from public CDNs. See the IT brief for the build steps.
+- Please test the rules in the Firebase console Rules Playground or emulator before publishing; they were written without access to Firebase.
+
+## v11: three apps (Operator, Supervisor, Admin) and role-based cloud rights
+The same index.html is built three times; only the line `const APP_ROLE = '...'` differs. Upload each build to its OWN repository / address.
+- **Operator app** (anonymous): Inspect, Weekly, Today, Language. Unchanged.
+- **Supervisor app** (own company email account): Home, Inspect, Weekly, Language, and a limited **Settings** with only: Forklift Fleet (add; no remove), Employee Management (operators), QR labels. No Monthly report, no other settings, no PIN/Cloud cards, cannot delete reports. Defect clearing still asks the PIN.
+- **Admin app** (management): everything: Monthly report, all Settings, delete reports, remove forklifts. Monthly and Settings now need a signed-in account instead of the PIN.
+- Shared settings are now three cloud documents: `config/fleet`, `config/people` (supervisor + admin) and `config/settings` (admin only). `config/main` is only read, to migrate. The rules keep a supervisor from removing forklifts (the new list must still contain every old unit).
+- Who may do what is decided by FIRESTORE_RULES.txt: the ADMIN is the address(es) in `admins()` (change it to the permanent admin email before go-live) and signs in with "Continue with Google". A SUPERVISOR is any verified Google account (supervisors change often, so there is no list); this is an accepted risk, see the IT brief. Operators stay anonymous. Email/password sign-in gives no rights.
+- Settings > "Test security" is now role aware (Admin build only shows full PASS when signed in as an admin).
+- ROLL-OUT ORDER: 1) upload the three apps; 2) open the ADMIN app once on the phone/computer that holds the current settings, signed in as admin: it uploads the three documents; 3) put the admin email in the rules and publish them; 4) open the Supervisor and Operator apps. Check Settings > Test security in the Admin app.
+- Not tested against a real Firebase project (only against a simulated one): test the rules in the Rules Playground before publishing and keep the old rules to roll back.

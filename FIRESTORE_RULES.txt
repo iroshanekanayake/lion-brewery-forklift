@@ -2,53 +2,93 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Supervisor = signed in with Email/Password as one of these accounts.
-    // Replace with your real supervisor email(s) before publishing.
-    function isSupervisor() {
-      return request.auth != null
-        && request.auth.token.email in ['eroshanekanayake@gmail.com']
-        && (request.auth.token.firebase.sign_in_provider == 'password'
-            || (request.auth.token.firebase.sign_in_provider == 'google.com'
-                && request.auth.token.email_verified == true));
-    }
-    function signedIn() { return request.auth != null; }
+    // ---- WHO IS WHO -------------------------------------------------------------------------
+    // Admin       = management, a permanent email address listed below (add more addresses inside the brackets, separated by commas).
+    //               Admin signs in with "Continue with Google" using that address. Can do everything.
+    // Supervisor  = ANY verified Google account (supervisors are contract staff who change often, so there is no list to maintain).
+    //               Can add forklifts and operators, edit and clear reports. Cannot delete reports, remove forklifts or change other settings.
+    //               Accepted risk: anyone who knows the app address and has a Google account can act as a supervisor. See the IT brief.
+    // Operator    = anonymous: can add a report and correct their own for a short time.
+    function admins() { return ['eroshanekanayake@gmail.com']; }   // CHANGE to the permanent admin address(es) before go-live
 
+    function signedIn() { return request.auth != null; }
+    function googleVerified() {
+      return signedIn()
+        && request.auth.token.email != null
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email_verified == true;
+    }
+    function isAdmin()      { return googleVerified() && request.auth.token.email in admins(); }
+    function isSupervisor() { return googleVerified(); }   // includes admins
+
+    // ---- REPORTS ------------------------------------------------------------------------------
     function validLog(logId) {
       let d = request.resource.data;
       return d.id is string && d.id == logId
         && d.keys().size() < 60
         && (!('photos' in d) || d.photos.size() == 0);
     }
-
-    // Minutes an operator may correct their OWN report. The supervisor app saves this
-    // number (Settings) into config/main as operatorEditMinutes. Default 20. +2 min grace for slow networks.
-    function operatorEditMs() {
-      return (exists(/databases/$(database)/documents/config/main)
-        ? get(/databases/$(database)/documents/config/main).data.get('operatorEditMinutes', 20)
-        : 20) * 60000 + 120000;
+    // A new report carries the writer's own uid and a createdAt that is not in the future (5 min clock drift allowed).
+    function validCreate(logId) {
+      let d = request.resource.data;
+      return validLog(logId)
+        && d.uid == request.auth.uid
+        && d.createdAt is number
+        && d.createdAt <= request.time.toMillis() + 300000;
+    }
+    // An operator may correct only a report created by the same sign-in, for 60 minutes, without changing owner or creation time.
+    function ownFreshEdit() {
+      return signedIn()
+        && resource.data.get('uid', null) == request.auth.uid
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.time.toMillis() - resource.data.createdAt < 3600000;
     }
 
     match /logs/{logId} {
-      allow read: if signedIn();
-      // a new report must be stamped with the sender's own account (ownerUid)
-      allow create: if signedIn() && validLog(logId)
-        && request.resource.data.ownerUid == request.auth.uid;
-      // supervisor: can change any report, any time.
-      // operator: ONLY the report he sent himself (same account), only inside the edit time,
-      //           and he cannot change the owner or the send time.
-      allow update: if validLog(logId) && (
-        isSupervisor() ||
-        (signedIn()
-          && resource.data.ownerUid == request.auth.uid
-          && request.resource.data.ownerUid == resource.data.ownerUid
-          && request.resource.data.createdAt == resource.data.createdAt
-          && request.time.toMillis() - resource.data.createdAt < operatorEditMs()));
-      allow delete: if isSupervisor();
+      allow read: if signedIn();   // operators are anonymous, so every signed-in phone can read (see the IT brief: App Check / company sign-in)
+      allow create: if signedIn() && validCreate(logId);
+      allow update: if validLog(logId) && (isSupervisor() || ownFreshEdit());
+      allow delete: if isAdmin();
     }
 
-    match /config/{docId} {
+    // ---- SHARED SETTINGS (three documents, one per right) ------------------------------------
+    function fleetShape() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['units', 'updatedAt']) && d.units is map && d.updatedAt is number;
+    }
+    function jsonShape() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['json', 'updatedAt']) && d.json is string && d.updatedAt is number;
+    }
+
+    match /config/fleet {
       allow read: if signedIn();
-      allow write: if isSupervisor();
+      allow create: if isSupervisor() && fleetShape();
+      // a supervisor may add or edit forklifts, never remove one: the new list must still contain every old unit
+      allow update: if fleetShape() && (isAdmin()
+        || (isSupervisor() && request.resource.data.units.keys().toSet().hasAll(resource.data.units.keys())));
+      allow delete: if false;
+    }
+    match /config/people {
+      allow read: if signedIn();
+      allow create, update: if isSupervisor() && jsonShape();
+      allow delete: if false;
+    }
+    match /config/settings {
+      allow read: if signedIn();
+      allow create, update: if isAdmin() && jsonShape();
+      allow delete: if false;
+    }
+    // the old single settings document: kept readable so settings can be migrated, never written again
+    match /config/main {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // everything else is closed
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
